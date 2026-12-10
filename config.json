@@ -1,0 +1,26 @@
+{
+  "ntfy_topic": "wird-ueber-github-secret-gesetzt",
+  "umstieg_strafe_min": 10,
+  "erlaubte_produkte": ["regional", "regionalExp", "suburban", "subway", "tram", "bus"],
+  "ergebnisse": 8,
+  "strecken": [
+    {
+      "name": "Hinfahrt",
+      "von": "Bochum Wasserstraße",
+      "nach": "Düsseldorf Speditionstraße",
+      "ankunft_um": "09:00",
+      "tage": ["wed", "thu", "fri"],
+      "von_uhrzeit": "05:30",
+      "bis_uhrzeit": "09:00"
+    },
+    {
+      "name": "Heimfahrt",
+      "von": "Düsseldorf Speditionstraße",
+      "nach": "Bochum Wasserstraße",
+      "abfahrt_ab": "19:00",
+      "tage": ["wed", "thu", "fri"],
+      "von_uhrzeit": "17:30",
+      "bis_uhrzeit": "19:15"
+    }
+  ]
+}
