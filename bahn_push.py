@@ -1,52 +1,63 @@
 #!/usr/bin/env python3
-"""Prüft Bahnverbindungen, bewertet sie und sendet die beste per Push (ntfy).
-Nur Nahverkehr (Semesterticket): ICE/IC/EC werden ausgefiltert.
-Nur Python-Standardbibliothek nötig."""
+"""Bahn-Push: prüft Nahverkehrs-Verbindungen (Semesterticket), bewertet sie
+nach Fahrzeit + Umstiegen und sendet die beste per Push (ntfy).
+Datenquelle: Transitous (api.transitous.org, MOTIS 2). Nur Standardbibliothek."""
 import json, os, sys, urllib.request, urllib.parse
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-API = "https://v6.db.transport.rest"
+API = "https://api.transitous.org/api"
+UA = "Bahn-Push/1.1 (+https://github.com/Zadeu/Bahn)"
 TZ = ZoneInfo("Europe/Berlin")
 BASE = Path(__file__).parent
 STATE_FILE = BASE / "state.json"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+MODE_MAP = {"regional": "REGIONAL_RAIL", "regionalExp": "REGIONAL_FAST_RAIL",
+            "regionalExpress": "REGIONAL_FAST_RAIL", "suburban": "SUBURBAN",
+            "subway": "SUBWAY", "tram": "TRAM", "bus": "BUS"}
+STREET = ("WALK", "BIKE", "CAR", "RENTAL", "ODM", "FLEX", "SCOOTER")
+FORBIDDEN = {"HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "AIRPLANE", "COACH"}
 
 
 def get(path, params):
-    url = f"{API}{path}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"User-Agent": "bahn-push/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as r:
+    url = f"{API}{path}?{urllib.parse.urlencode(params, doseq=True)}"
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=40) as r:
         return json.load(r)
 
 
-def station_id(name):
-    res = get("/locations", {"query": name, "results": 1, "stops": "true",
-                             "addresses": "false", "poi": "false"})
+def station(name):
+    res = get("/v1/geocode", {"text": name, "type": "STOP", "language": "de"})
     if not res:
-        raise SystemExit(f"Haltestelle nicht gefunden: {name}")
+        raise RuntimeError(f"Haltestelle nicht gefunden: {name}")
+    print(f"  {name} -> {res[0].get('name')} ({res[0]['id']})")
     return res[0]["id"]
 
 
 def parse(ts):
-    return datetime.fromisoformat(ts) if ts else None
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def evaluate(journey, penalty):
-    legs = [l for l in journey["legs"] if not l.get("walking")]
+def evaluate(itin, penalty):
+    legs = [l for l in itin.get("legs", []) if not l.get("mode", "").startswith(STREET)]
     if not legs or any(l.get("cancelled") for l in legs):
         return None
-    dep = parse(legs[0].get("departure") or legs[0]["plannedDeparture"])
-    arr = parse(legs[-1].get("arrival") or legs[-1]["plannedArrival"])
+    if any(l.get("mode") in FORBIDDEN for l in legs):
+        return None
+    dep = parse(legs[0]["startTime"]).astimezone(TZ)
+    arr = parse(legs[-1]["endTime"]).astimezone(TZ)
+    last = legs[-1]
+    delay = 0
+    if last.get("scheduledEndTime"):
+        delay = int((parse(last["endTime"]) - parse(last["scheduledEndTime"])).total_seconds() / 60)
     minutes = int((arr - dep).total_seconds() / 60)
     transfers = len(legs) - 1
-    delay = int((legs[-1].get("arrivalDelay") or 0) / 60)
-    lines = " > ".join(l.get("line", {}).get("name", "?") for l in legs)
+    lines = " > ".join(l.get("displayName") or l.get("routeShortName") or l.get("mode", "?")
+                       for l in legs)
     return {"dep": dep, "arr": arr, "min": minutes, "transfers": transfers,
-            "delay": delay, "lines": lines,
-            "score": minutes + penalty * transfers,
-            "platform": legs[0].get("platform") or legs[0].get("plannedPlatform")}
+            "delay": delay, "lines": lines, "score": minutes + penalty * transfers,
+            "platform": (legs[0].get("from") or {}).get("track")}
 
 
 def in_window(s, now):
@@ -63,61 +74,66 @@ def push(topic, title, msg, prio="default"):
 
 
 def main():
+    force = "--force" in sys.argv
     cfg = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
+    topic = os.environ.get("NTFY_TOPIC") or cfg["ntfy_topic"]
     now = datetime.now(TZ)
-    allowed = set(cfg["erlaubte_produkte"])
-    products = {p: (p in allowed) for p in
-                ["nationalExpress", "national", "regionalExpress", "regional",
-                 "suburban", "subway", "tram", "bus", "ferry", "taxi"]}
-    # API nutzt "regionalExpress"; Config-Kurzform "regionalExp" wird übersetzt
-    products["regionalExpress"] = "regionalExp" in allowed or "regionalExpress" in allowed
+    modes = [MODE_MAP[p] for p in cfg["erlaubte_produkte"] if p in MODE_MAP]
+    errors = 0
 
     for s in cfg["strecken"]:
-        if "--force" not in sys.argv and not in_window(s, now):
+        if not force and not in_window(s, now):
             continue
-        params = {
-            "from": station_id(s["von"]), "to": station_id(s["nach"]),
-            "results": cfg["ergebnisse"], "transfers": -1,
-            **{k: str(v).lower() for k, v in products.items()}}
-        target = None
-        if s.get("ankunft_um"):
-            h, m = map(int, s["ankunft_um"].split(":"))
-            target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-            params["arrival"] = target.isoformat()
-        else:
-            start = now
-            if s.get("abfahrt_ab"):
-                h, m = map(int, s["abfahrt_ab"].split(":"))
-                start = max(now, now.replace(hour=h, minute=m, second=0, microsecond=0))
-            params["departure"] = start.isoformat()
-        data = get("/journeys", params)
-        evals = filter(None, (evaluate(j, cfg["umstieg_strafe_min"])
-                              for j in data.get("journeys", [])))
-        if target:  # nur Verbindungen, die rechtzeitig ankommen
-            evals = (e for e in evals if e["arr"] <= target)
-        # bester Score zuerst; bei Gleichstand die spätere Abfahrt
-        ranked = sorted(evals, key=lambda e: (e["score"], -e["dep"].timestamp()))
-        if not ranked:
-            continue
-        best = ranked[0]
-        fingerprint = f'{best["dep"].isoformat()}|{best["delay"]}|{best["lines"]}'
-        if state.get(s["name"]) == fingerprint:
-            continue  # nichts Neues
-        late = f' (+{best["delay"]} min)' if best["delay"] > 0 else ""
-        msg = (f'{best["dep"]:%H:%M} → {best["arr"]:%H:%M}{late}\n'
-               f'{best["min"]} min, {best["transfers"]} Umstieg(e)'
-               + (f', Gleis {best["platform"]}' if best["platform"] else "")
-               + f'\n{best["lines"]}')
-        if len(ranked) > 1:
-            alt = ranked[1]
-            msg += f'\nAlternative: {alt["dep"]:%H:%M}, {alt["min"]} min, {alt["transfers"]} Umst.'
-        push(os.environ.get("NTFY_TOPIC") or cfg["ntfy_topic"], f'{s["von"]} - {s["nach"]}', msg,
-             "high" if best["delay"] >= 10 else "default")
-        state[s["name"]] = fingerprint
+        print(f'Strecke: {s["name"]}')
+        try:
+            params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
+                      "numItineraries": cfg["ergebnisse"], "transitModes": modes,
+                      "detailedTransfers": "false"}
+            target = None
+            if s.get("ankunft_um"):
+                h, m = map(int, s["ankunft_um"].split(":"))
+                target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+                params["time"] = target.isoformat()
+                params["arriveBy"] = "true"
+            else:
+                start = now
+                if s.get("abfahrt_ab"):
+                    h, m = map(int, s["abfahrt_ab"].split(":"))
+                    start = max(now, now.replace(hour=h, minute=m, second=0, microsecond=0))
+                params["time"] = start.isoformat()
+            data = get("/v5/plan", params)
+            evals = filter(None, (evaluate(i, cfg["umstieg_strafe_min"])
+                                  for i in data.get("itineraries", [])))
+            if target:
+                evals = (e for e in evals if e["arr"] <= target)
+            ranked = sorted(evals, key=lambda e: (e["score"], -e["dep"].timestamp()))
+            print(f"  {len(ranked)} passende Verbindungen")
+            if not ranked:
+                continue
+            best = ranked[0]
+            fp = f'{best["dep"].isoformat()}|{best["delay"]}|{best["lines"]}'
+            if state.get(s["name"]) == fp and not force:
+                continue
+            late = f' (+{best["delay"]} min)' if best["delay"] > 0 else ""
+            msg = (f'{best["dep"]:%H:%M} → {best["arr"]:%H:%M}{late}\n'
+                   f'{best["min"]} min, {best["transfers"]} Umstieg(e)'
+                   + (f', Gleis {best["platform"]}' if best["platform"] else "")
+                   + f'\n{best["lines"]}')
+            if len(ranked) > 1:
+                a = ranked[1]
+                msg += f'\nAlternative: {a["dep"]:%H:%M}, {a["min"]} min, {a["transfers"]} Umst.'
+            push(topic, f'{s["von"]} - {s["nach"]}', msg,
+                 "high" if best["delay"] >= 10 else "default")
+            state[s["name"]] = fp
+        except Exception as e:  # Netzwerk/API-Fehler sollen den Zeitplan nicht stoppen
+            errors += 1
+            print(f"  FEHLER: {e!r}")
     STATE_FILE.write_text(json.dumps(state))
+    if errors and force:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
     main()
-  
+    
