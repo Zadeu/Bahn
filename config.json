@@ -40,7 +40,8 @@
       "fruehestens_ab": "08:38",
       "anzeige": "abfahrten",
       "anzahl": 4,
-      "warnen_nach": "09:00"
+      "warnen_nach": "09:00",
+      "ankunft_max": "09:10"
     },
     {
       "name": "Heimfahrt",
