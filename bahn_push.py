@@ -105,7 +105,7 @@ def main():
         print(f'Strecke: {s["name"]}')
         try:
             params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
-                      "numItineraries": cfg["ergebnisse"], "transitModes": modes,
+                      "numItineraries": cfg["ergebnisse"], "transitModes": ",".join(modes),
                       "detailedTransfers": "false"}
             target = None
             if s.get("ankunft_um"):
@@ -157,4 +157,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-            
