@@ -118,10 +118,14 @@ def handle_question(s, state, topic, now, modes, force):
     if state.get(ak) != "nein":
         return
     params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
-              "numItineraries": 10, "transitModes": ",".join(modes),
+              "numItineraries": 16, "transitModes": ",".join(modes),
               "detailedTransfers": "false", "time": now.isoformat()}
     cands = [e for e in (evaluate(i, 0) for i in get("/v5/plan", params).get("itineraries", []))
              if e and e["dep"] >= now.replace(second=0)]
+    if s.get("ankunft_nach"):  # nur Verbindungen, die nach dieser Zeit ankommen
+        h, m = map(int, s["ankunft_nach"].split(":"))
+        after = now.replace(hour=h, minute=m, second=0, microsecond=0)
+        cands = [e for e in cands if e["arr"] > after]
     cands.sort(key=lambda e: e["dep"])
     nxt = cands[:s.get("anzahl", 4)]
     if not nxt:
@@ -264,4 +268,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-            
+                
