@@ -146,6 +146,23 @@ def main():
             if not ranked:
                 diagnose(params, raw)
                 continue
+            if s.get("anzeige") == "abfahrten":
+                # Abfahrtsliste: die nächsten Verbindungen nach Abfahrtszeit
+                warn = today_at(s["warnen_nach"]) if s.get("warnen_nach") else None
+                nxt = sorted(ranked, key=lambda e: e["dep"])[:s.get("anzahl", 4)]
+                rows = []
+                for e in nxt:
+                    d = f' +{e["delay"]}' if e["delay"] > 0 else ""
+                    w = " ⚠" if warn and e["arr"] > warn else ""
+                    rows.append(f'{e["dep"]:%H:%M} → {e["arr"]:%H:%M}{d}{w} ({e["lines"]})')
+                fp = "|".join(f'{e["dep"]:%H:%M}{e["delay"]}{e["lines"]}' for e in nxt[:2])
+                if state.get(s["name"]) == fp and not force:
+                    continue
+                note = f'\n⚠ = Ankunft nach {warn:%H:%M}' if warn and any("⚠" in r for r in rows) else ""
+                push(topic, f'{s["von"]} - {s["nach"]}', "\n".join(rows) + note,
+                     "high" if any(e["delay"] >= 10 for e in nxt[:2]) else "default")
+                state[s["name"]] = fp
+                continue
             best = ranked[0]
             extra = ""
             if s.get("zusatz_ziel"):  # z. B. nächste Abfahrten zum Hbf
