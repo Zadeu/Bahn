@@ -84,11 +84,56 @@ def in_window(s, now):
     return s["von_uhrzeit"] <= now.strftime("%H:%M") <= s["bis_uhrzeit"]
 
 
-def push(topic, title, msg, prio="default"):
+def push(topic, title, msg, prio="default", actions=None):
+    headers = {"Title": title, "Priority": prio, "Tags": "train"}
+    if actions:
+        headers["Actions"] = actions
     req = urllib.request.Request(
-        f"https://ntfy.sh/{topic}", data=msg.encode("utf-8"),
-        headers={"Title": title, "Priority": prio, "Tags": "train"})
+        f"https://ntfy.sh/{topic}", data=msg.encode("utf-8"), headers=headers)
     urllib.request.urlopen(req, timeout=30).close()
+
+
+def handle_question(s, state, topic, now, modes, force):
+    """Fragt per Push mit Ja/Nein-Buttons; bei 'Nein' kommen spätere Verbindungen."""
+    name, today = s["name"], now.date().isoformat()
+    qk, ak, tk, fk = name + "_frage", name + "_antwort", name + "_ts", name + "_fp"
+    reply = f"https://ntfy.sh/{topic}-antwort"
+    if force or state.get(qk) != today:
+        actions = (f"http, Ja, {reply}, method=POST, body=ja, clear=true; "
+                   f"http, Nein, {reply}, method=POST, body=nein, clear=true")
+        push(topic, "Rueckfrage Hinfahrt", s["frage"], "high", actions)
+        state.update({qk: today, ak: "", tk: int(now.timestamp()), fk: ""})
+        print("  Rückfrage gesendet")
+        return
+    if state.get(ak) not in ("ja", "nein"):  # Antwort abholen
+        url = f"{reply}/json?poll=1&since={state.get(tk, int(now.timestamp()) - 3600)}"
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            lines = [json.loads(l) for l in r.read().decode().splitlines() if l.strip()]
+        answers = [m.get("message", "").strip().lower() for m in lines
+                   if m.get("event") == "message"]
+        if answers:
+            state[ak] = answers[-1]
+        print(f"  Antwort: {state.get(ak) or 'noch keine'}")
+    if state.get(ak) != "nein":
+        return
+    params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
+              "numItineraries": 10, "transitModes": ",".join(modes),
+              "detailedTransfers": "false", "time": now.isoformat()}
+    cands = [e for e in (evaluate(i, 0) for i in get("/v5/plan", params).get("itineraries", []))
+             if e and e["dep"] >= now.replace(second=0)]
+    cands.sort(key=lambda e: e["dep"])
+    nxt = cands[:s.get("anzahl", 4)]
+    if not nxt:
+        return
+    fp = "|".join(f'{e["dep"]:%H:%M}{e["delay"]}{e["lines"]}' for e in nxt[:2])
+    if state.get(fk) == fp:
+        return
+    rows = [f'{e["dep"]:%H:%M} → {e["arr"]:%H:%M}'
+            + (f' +{e["delay"]}' if e["delay"] > 0 else "") + f' ({e["lines"]})' for e in nxt]
+    push(topic, f'{s["von"]} - {s["nach"]}', "Spätere Verbindungen:\n" + "\n".join(rows),
+         "high")
+    state[fk] = fp
 
 
 def main():
@@ -105,6 +150,9 @@ def main():
             continue
         print(f'Strecke: {s["name"]}')
         try:
+            if s.get("frage"):
+                handle_question(s, state, topic, now, modes, force)
+                continue
             params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
                       "numItineraries": cfg["ergebnisse"], "transitModes": ",".join(modes),
                       "detailedTransfers": "false"}
@@ -154,7 +202,10 @@ def main():
                 warn = today_at(s["warnen_nach"]) if s.get("warnen_nach") else None
                 if s.get("ankunft_max"):  # nur Verbindungen, die bis dahin ankommen
                     lim = today_at(s["ankunft_max"])
-                    ranked = [e for e in ranked if e["arr"] <= lim]
+                    dlim = today_at(s["abfahrt_bis"]) if s.get("abfahrt_bis") else None
+                    # passt, wenn rechtzeitig angekommen ODER noch rechtzeitig abgefahren
+                    ranked = [e for e in ranked
+                              if e["arr"] <= lim or (dlim and e["dep"] <= dlim)]
                 nxt = sorted(ranked, key=lambda e: e["dep"])[:s.get("anzahl", 4)]
                 if not nxt:
                     continue
