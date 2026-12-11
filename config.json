@@ -41,7 +41,22 @@
       "anzeige": "abfahrten",
       "anzahl": 4,
       "warnen_nach": "09:00",
-      "ankunft_max": "09:10"
+      "ankunft_max": "09:10",
+      "abfahrt_bis": "09:00"
+    },
+    {
+      "name": "Rueckfrage",
+      "von": "Düsseldorf Hbf",
+      "nach": "Düsseldorf Speditionstraße",
+      "frage": "Bist du bis 09:00 an der Speditionstraße?",
+      "tage": [
+        "wed",
+        "thu",
+        "fri"
+      ],
+      "von_uhrzeit": "08:40",
+      "bis_uhrzeit": "09:20",
+      "anzahl": 4
     },
     {
       "name": "Heimfahrt",
