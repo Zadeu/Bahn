@@ -3,7 +3,7 @@
 nach Fahrzeit + Umstiegen und sendet die beste per Push (ntfy).
 Datenquelle: Transitous (api.transitous.org, MOTIS 2). Nur Standardbibliothek."""
 import json, os, sys, urllib.request, urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -60,6 +60,23 @@ def evaluate(itin, penalty):
             "platform": (legs[0].get("from") or {}).get("track")}
 
 
+def diagnose(params, raw):
+    """Hilft bei 0 Treffern: zeigt, was der Dienst ohne Verkehrsmittel-Filter liefert."""
+    for it in raw[:3]:
+        print("  verworfen:", [(l.get("mode"), l.get("displayName"), l.get("cancelled"))
+                               for l in it.get("legs", [])])
+    if not raw:
+        try:
+            p = dict(params, transitModes="TRANSIT")
+            alt = get("/v5/plan", p).get("itineraries", [])
+            print(f"  Kontrolle ohne Filter: {len(alt)} Ergebnisse")
+            for it in alt[:3]:
+                print("   ", [(l.get("mode"), l.get("displayName"))
+                              for l in it.get("legs", [])])
+        except Exception as e:
+            print("  Kontrolle fehlgeschlagen:", repr(e))
+
+
 def in_window(s, now):
     if DAYS[now.weekday()] not in s["tage"]:
         return False
@@ -94,6 +111,8 @@ def main():
             if s.get("ankunft_um"):
                 h, m = map(int, s["ankunft_um"].split(":"))
                 target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+                if force and target < now:  # Testlauf: nächste Gelegenheit nehmen
+                    target += timedelta(days=1)
                 params["time"] = target.isoformat()
                 params["arriveBy"] = "true"
             else:
@@ -108,8 +127,10 @@ def main():
             if target:
                 evals = (e for e in evals if e["arr"] <= target)
             ranked = sorted(evals, key=lambda e: (e["score"], -e["dep"].timestamp()))
-            print(f"  {len(ranked)} passende Verbindungen")
+            raw = data.get("itineraries", [])
+            print(f"  {len(raw)} Rohergebnisse, {len(ranked)} passende Verbindungen")
             if not ranked:
+                diagnose(params, raw)
                 continue
             best = ranked[0]
             fp = f'{best["dep"].isoformat()}|{best["delay"]}|{best["lines"]}'
@@ -136,4 +157,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
+            
