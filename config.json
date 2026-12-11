@@ -56,7 +56,8 @@
       ],
       "von_uhrzeit": "08:40",
       "bis_uhrzeit": "09:20",
-      "anzahl": 4
+      "anzahl": 4,
+      "ankunft_nach": "09:00"
     },
     {
       "name": "Heimfahrt",
