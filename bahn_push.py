@@ -147,7 +147,21 @@ def main():
                 diagnose(params, raw)
                 continue
             best = ranked[0]
-            fp = f'{best["dep"].isoformat()}|{best["delay"]}|{best["lines"]}'
+            extra = ""
+            if s.get("zusatz_ziel"):  # z. B. nächste Abfahrten zum Hbf
+                zp = dict(params, toPlace=station(s["zusatz_ziel"]),
+                          numItineraries=8, time=earliest.isoformat())
+                zp.pop("arriveBy", None)
+                zr = [e for e in (evaluate(i, 0) for i in get("/v5/plan", zp).get("itineraries", []))
+                      if e and e["dep"] >= earliest.replace(second=0)]
+                zr.sort(key=lambda e: e["dep"])
+                rows = []
+                for e in zr[:3]:
+                    d = f' +{e["delay"]}' if e["delay"] > 0 else ""
+                    rows.append(f'{e["dep"]:%H:%M} → {e["arr"]:%H:%M}{d} ({e["lines"]})')
+                if rows:
+                    extra = f'\nNächste zum {s["zusatz_ziel"]}:\n' + "\n".join(rows)
+            fp = f'{best["dep"].isoformat()}|{best["delay"]}|{best["lines"]}|{extra}'
             if state.get(s["name"]) == fp and not force:
                 continue
             late = f' (+{best["delay"]} min)' if best["delay"] > 0 else ""
@@ -160,6 +174,7 @@ def main():
             if len(ranked) > 1:
                 a = ranked[1]
                 msg += f'\nAlternative: {a["dep"]:%H:%M}, {a["min"]} min, {a["transfers"]} Umst.'
+            msg += extra
             push(topic, f'{s["von"]} - {s["nach"]}', msg,
                  "high" if best["delay"] >= 10 else "default")
             state[s["name"]] = fp
