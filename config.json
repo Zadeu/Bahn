@@ -27,6 +27,22 @@
       "fruehestens_ab": "07:30"
     },
     {
+      "name": "Hbf-Anschluss",
+      "von": "Düsseldorf Hbf",
+      "nach": "Düsseldorf Speditionstraße",
+      "tage": [
+        "wed",
+        "thu",
+        "fri"
+      ],
+      "von_uhrzeit": "08:15",
+      "bis_uhrzeit": "09:15",
+      "fruehestens_ab": "08:38",
+      "anzeige": "abfahrten",
+      "anzahl": 4,
+      "warnen_nach": "09:00"
+    },
+    {
       "name": "Heimfahrt",
       "von": "Düsseldorf Speditionstraße",
       "nach": "Bochum Wasserstraße",
