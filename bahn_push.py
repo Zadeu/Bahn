@@ -107,26 +107,40 @@ def main():
             params = {"fromPlace": station(s["von"]), "toPlace": station(s["nach"]),
                       "numItineraries": cfg["ergebnisse"], "transitModes": ",".join(modes),
                       "detailedTransfers": "false"}
-            target = None
+
+            def today_at(hhmm):
+                h, m = map(int, hhmm.split(":"))
+                return now.replace(hour=h, minute=m, second=0, microsecond=0)
+
+            # frühestmögliche Abfahrt: Config-Zeit, nie vor "jetzt"
+            earliest = now
+            for key in ("fruehestens_ab", "abfahrt_ab"):
+                if s.get(key):
+                    earliest = max(now, today_at(s[key]))
+            target = limit = None
             if s.get("ankunft_um"):
-                h, m = map(int, s["ankunft_um"].split(":"))
-                target = now.replace(hour=h, minute=m, second=0, microsecond=0)
-                if force and target < now:  # Testlauf: nächste Gelegenheit nehmen
+                target = today_at(s["ankunft_um"])
+                if force and target < now:  # Testlauf: nächste Gelegenheit
                     target += timedelta(days=1)
-                params["time"] = target.isoformat()
+                    earliest = now
+                limit = target + timedelta(minutes=s.get("toleranz_min", 0))
+                params["time"] = limit.isoformat()
                 params["arriveBy"] = "true"
             else:
-                start = now
-                if s.get("abfahrt_ab"):
-                    h, m = map(int, s["abfahrt_ab"].split(":"))
-                    start = max(now, now.replace(hour=h, minute=m, second=0, microsecond=0))
-                params["time"] = start.isoformat()
+                params["time"] = earliest.isoformat()
             data = get("/v5/plan", params)
-            evals = filter(None, (evaluate(i, cfg["umstieg_strafe_min"])
-                                  for i in data.get("itineraries", [])))
-            if target:
-                evals = (e for e in evals if e["arr"] <= target)
-            ranked = sorted(evals, key=lambda e: (e["score"], -e["dep"].timestamp()))
+            evals = list(filter(None, (evaluate(i, cfg["umstieg_strafe_min"])
+                                       for i in data.get("itineraries", []))))
+            evals = [e for e in evals if e["dep"] >= earliest.replace(second=0)]
+            if limit:
+                evals = [e for e in evals if e["arr"] <= limit]
+            earliest_arrival = s.get("ziel") == "frueheste_ankunft"
+            for e in evals:
+                e["late"] = max(0, int((e["arr"] - target).total_seconds() / 60)) if target else 0
+                base = int((e["arr"] - earliest).total_seconds() / 60) if earliest_arrival else e["min"]
+                e["score"] = base + cfg["umstieg_strafe_min"] * e["transfers"]
+            # pünktliche Verbindungen zuerst, dann bester Score, dann spätere Abfahrt
+            ranked = sorted(evals, key=lambda e: (e["late"] > 0, e["score"], -e["dep"].timestamp()))
             raw = data.get("itineraries", [])
             print(f"  {len(raw)} Rohergebnisse, {len(ranked)} passende Verbindungen")
             if not ranked:
@@ -137,6 +151,8 @@ def main():
             if state.get(s["name"]) == fp and not force:
                 continue
             late = f' (+{best["delay"]} min)' if best["delay"] > 0 else ""
+            if best["late"] > 0:
+                late += f' ⚠ {best["late"]} min nach {target:%H:%M}'
             msg = (f'{best["dep"]:%H:%M} → {best["arr"]:%H:%M}{late}\n'
                    f'{best["min"]} min, {best["transfers"]} Umstieg(e)'
                    + (f', Gleis {best["platform"]}' if best["platform"] else "")
@@ -157,3 +173,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+            
