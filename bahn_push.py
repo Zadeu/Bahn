@@ -63,8 +63,9 @@ def evaluate(itin, penalty):
 def diagnose(params, raw):
     """Hilft bei 0 Treffern: zeigt, was der Dienst ohne Verkehrsmittel-Filter liefert."""
     for it in raw[:3]:
-        print("  verworfen:", [(l.get("mode"), l.get("displayName"), l.get("cancelled"))
-                               for l in it.get("legs", [])])
+        print("  verworfen:", it.get("startTime"), "->", it.get("endTime"),
+              [(l.get("mode"), l.get("displayName"), l.get("cancelled"))
+               for l in it.get("legs", [])])
     if not raw:
         try:
             p = dict(params, transitModes="TRANSIT")
@@ -95,7 +96,7 @@ def main():
     cfg = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
     topic = os.environ.get("NTFY_TOPIC") or cfg["ntfy_topic"]
-    now = datetime.now(TZ)
+    now = datetime.now(TZ).replace(microsecond=0)
     modes = [MODE_MAP[p] for p in cfg["erlaubte_produkte"] if p in MODE_MAP]
     errors = 0
 
@@ -131,7 +132,9 @@ def main():
             data = get("/v5/plan", params)
             evals = list(filter(None, (evaluate(i, cfg["umstieg_strafe_min"])
                                        for i in data.get("itineraries", []))))
+            n_all = len(evals)
             evals = [e for e in evals if e["dep"] >= earliest.replace(second=0)]
+            print(f"  ab {earliest:%H:%M}: {len(evals)} von {n_all} auswertbaren Verbindungen")
             if limit:
                 evals = [e for e in evals if e["arr"] <= limit]
             earliest_arrival = s.get("ziel") == "frueheste_ankunft"
