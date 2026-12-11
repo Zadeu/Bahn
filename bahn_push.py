@@ -149,7 +149,12 @@ def main():
             if s.get("anzeige") == "abfahrten":
                 # Abfahrtsliste: die nächsten Verbindungen nach Abfahrtszeit
                 warn = today_at(s["warnen_nach"]) if s.get("warnen_nach") else None
+                if s.get("ankunft_max"):  # nur Verbindungen, die bis dahin ankommen
+                    lim = today_at(s["ankunft_max"])
+                    ranked = [e for e in ranked if e["arr"] <= lim]
                 nxt = sorted(ranked, key=lambda e: e["dep"])[:s.get("anzahl", 4)]
+                if not nxt:
+                    continue
                 rows = []
                 for e in nxt:
                     d = f' +{e["delay"]}' if e["delay"] > 0 else ""
@@ -205,4 +210,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-            
